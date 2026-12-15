@@ -1289,24 +1289,26 @@ function silentStream(){
 }
 function attachVoiceStream(vid,stream){
   if(!stream)return;
-  document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());
-  // الطريق الأساسي: WebAudio (الموبايلات بتمنع تشغيل <audio> التلقائي غالبًا)
-  try{
-    ensureVoiceCtx();
-    if(voiceCtx&&stream.getAudioTracks&&stream.getAudioTracks().length){
-      if(voiceCtx.state==='suspended')voiceCtx.resume().catch(()=>{});
-      const old=voiceNodes.get(vid);if(old){try{old.src.disconnect();old.g.disconnect();}catch(e){}}
-      const src=voiceCtx.createMediaStreamSource(stream);
-      const an=voiceCtx.createAnalyser();an.fftSize=512;
-      const g=voiceCtx.createGain();g.gain.value=1;
-      src.connect(an);an.connect(g);g.connect(voiceCtx.destination);
-      voiceNodes.set(vid,{src,g,an});
-      return;
-    }
-  }catch(e){}
-  const au=document.createElement('audio');au.dataset.vid=vid;au.autoplay=true;au.playsInline=true;au.srcObject=stream;
+  // الإخراج الأساسي: عنصر <audio> (الأكثر موثوقية على الموبايلات مع أي ضغطة لاحقة)
+  let au=document.querySelector(`audio[data-vid="${vid}"]`);
+  if(!au){au=document.createElement('audio');au.dataset.vid=vid;au.playsInline=true;au.setAttribute('playsinline','');au.autoplay=true;document.body.appendChild(au);}
+  if(au.srcObject!==stream)au.srcObject=stream;
   au.play&&au.play().catch(()=>{});
-  (document.body).appendChild(au);
+  // قياس المستوى فقط (من غير توصيل للسماعة لتجنب التكرار)
+  try{
+    const ctx=ensureVoiceCtx();
+    const prev=voiceNodes.get(vid);
+    if(prev&&prev.src){try{prev.src.disconnect();}catch(e){}}
+    if(ctx){
+      const src=ctx.createMediaStreamSource(stream);
+      const an=ctx.createAnalyser();an.fftSize=512;
+      src.connect(an);
+      voiceNodes.set(vid,{src,an,el:au});
+    }else{
+      voiceNodes.set(vid,{src:null,an:null,el:au});
+    }
+  }catch(e){voiceNodes.set(vid,{src:null,an:null,el:au});}
+  try{stream.onaddtrack=()=>attachVoiceStream(vid,stream);}catch(e){}
 }
 function registerVoiceCall(vid,call,force){
   if(!force&&voiceCalls.has(vid))return;
@@ -1330,7 +1332,7 @@ function setupOwnAnalyser(){
 }
 function closeVoiceCall(vid){
   const c=voiceCalls.get(vid);if(c){try{c.close();}catch(e){}voiceCalls.delete(vid);}
-  const n=voiceNodes.get(vid);if(n){try{n.src.disconnect();n.g.disconnect();if(n.an)n.an.disconnect();}catch(e){}voiceNodes.delete(vid);}
+  const n=voiceNodes.get(vid);if(n){try{n.src&&n.src.disconnect();n.g&&n.g.disconnect();n.an&&n.an.disconnect();}catch(e){}voiceNodes.delete(vid);}
   document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());
 }
 function connectVoices(force){
