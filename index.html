@@ -1274,9 +1274,16 @@ function sfx(name){if(!prefs.sound)return;try{
 function vibrate(p){if(prefs.vibrate&&navigator.vibrate){try{navigator.vibrate(p);}catch(e){}}}
 /* ---------- الصوت الحي WebRTC ---------- */
 let silentStreamCache=null;
+function ensureVoiceCtx(){
+  try{
+    if(!voiceCtx){const C=window.AudioContext||window.webkitAudioContext;if(C)voiceCtx=new C();}
+    if(voiceCtx&&voiceCtx.state==='suspended')voiceCtx.resume().catch(()=>{});
+  }catch(e){}
+  return voiceCtx;
+}
 function silentStream(){
   if(silentStreamCache)return silentStreamCache;
-  try{const Ctx=window.AudioContext||window.webkitAudioContext;const ctx=new Ctx();silentStreamCache=ctx.createMediaStreamDestination().stream;}
+  try{const ctx=ensureVoiceCtx()||new (window.AudioContext||window.webkitAudioContext)();silentStreamCache=ctx.createMediaStreamDestination().stream;}
   catch(e){try{silentStreamCache=new MediaStream();}catch(e2){silentStreamCache=null;}}
   return silentStreamCache;
 }
@@ -1285,7 +1292,7 @@ function attachVoiceStream(vid,stream){
   document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());
   // الطريق الأساسي: WebAudio (الموبايلات بتمنع تشغيل <audio> التلقائي غالبًا)
   try{
-    if(!voiceCtx){const C=window.AudioContext||window.webkitAudioContext;if(C)voiceCtx=new C();}
+    ensureVoiceCtx();
     if(voiceCtx&&stream.getAudioTracks&&stream.getAudioTracks().length){
       if(voiceCtx.state==='suspended')voiceCtx.resume().catch(()=>{});
       const old=voiceNodes.get(vid);if(old){try{old.src.disconnect();old.g.disconnect();}catch(e){}}
@@ -1357,7 +1364,7 @@ async function enableMic(fromPref){
   try{
     voiceStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});
   }catch(e){micFailModal('المتصفح رفض إذن المايك أو مفيش مايك متاح على الجهاز ('+(e&&e.name?e.name:'')+').');prefs.mic=false;savePrefs();topBar();return;}
-  micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();connectVoices(true);
+  micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();connectVoices(true);
   setTimeout(()=>{if(voiceStream)connectVoices(true);},2500);
   topBar();
   toast('المايك شغّال 🎙 أصحابك في الغرفة سامعينك');
@@ -1415,8 +1422,8 @@ function openVoiceCheck(){
     if(p.bot)return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">كمبيوتر — من غير صوت</span></div>`;
     const vid=voiceRoster[p.id];const call=vid?voiceCalls.get(vid):null;
     let ice='—';try{ice=call&&call.peerConnection?call.peerConnection.iceConnectionState:'—';}catch(e){}
-    const signed=p.id===meId||micOn;
-    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}</span></div>`;
+    const heard=vid&&voiceNodes.has(vid);
+    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}${heard?' • صوته واصل لسماعتك':''}</span></div>`;
   }).join('');
   showModal(`<h2>🎙 فحص الصوت</h2>
    <div class="small muted" style="margin-bottom:.6rem">الاتصال الصوتي بيحصل مباشرة بين أجهزتكم. «فشل» معناه الشبكة منعت الطريق المباشر، و«متصل» معناه الصوت ناقل فعلًا.</div>
@@ -2306,6 +2313,7 @@ document.addEventListener('submit',ev=>{
     doAction({a:'chat',text,room:f.dataset.chat});
   }
 });
+document.addEventListener('pointerdown',()=>{try{if(voiceCtx&&voiceCtx.state==='suspended')voiceCtx.resume().catch(()=>{});}catch(e){}document.querySelectorAll('audio[data-vid]').forEach(a=>{a.play&&a.play().catch(()=>{});});});
 /* كارت الدور: ضغط مطول */
 document.addEventListener('pointerdown',ev=>{
   const card=ev.target.closest('#holdCard');if(!card)return;
