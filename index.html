@@ -1377,8 +1377,27 @@ function micFailModal(reason){
    <button class="btn goldBtn" data-a="closeModal" style="margin-top:.8rem">فهمت، هجرّب تاني</button>`);
   vibrate([80,50,80]);
 }
+function mungeSdpFec(sdp){
+  try{
+    if(!sdp||sdp.indexOf('opus')<0||sdp.indexOf('useinbandfec')>=0)return sdp;
+    const lines=sdp.split('\r\n');let pt=null,idx=-1;
+    for(let i=0;i<lines.length;i++){const L=lines[i];if(L.indexOf('a=rtpmap:')===0&&L.indexOf('opus')>=0){pt=L.split(':')[1].split(' ')[0];idx=i;break;}}
+    if(pt&&idx>=0)lines.splice(idx+1,0,'a=fmtp:'+pt+' useinbandfec=1;usedtx=0');
+    return lines.join('\r\n');
+  }catch(e){return sdp;}
+}
+(function patchSdpFec(){
+  try{
+    if(!window.RTCPeerConnection||window.__sgFecPatched)return;window.__sgFecPatched=true;
+    const proto=RTCPeerConnection.prototype;
+    const origOffer=proto.createOffer,origAnswer=proto.createAnswer;
+    if(origOffer)proto.createOffer=function(o){const p=origOffer.call(this,o||{});return p&&p.then?p.then(d=>{try{d.sdp=mungeSdpFec(d.sdp);}catch(e){}return d;}):p;};
+    if(origAnswer)proto.createAnswer=function(o){const p=origAnswer.call(this,o||{});return p&&p.then?p.then(d=>{try{d.sdp=mungeSdpFec(d.sdp);}catch(e){}return d;}):p;};
+  }catch(e){}
+})();
 async function acquireMic(constraints){
-  const stream=await navigator.mediaDevices.getUserMedia({audio:constraints,video:false});
+  const audioOpts=Object.assign({},constraints,{sampleRate:{ideal:48000},channelCount:{ideal:1}});
+  const stream=await navigator.mediaDevices.getUserMedia({audio:audioOpts,video:false});
   try{stream.getAudioTracks().forEach(t=>{t.contentHint='speech';});}catch(e){}
   return stream;
 }
