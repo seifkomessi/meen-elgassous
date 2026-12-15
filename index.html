@@ -1404,8 +1404,36 @@ function playerRow(p,opts){
 }
 function voiceStatusLine(){
   if(!S)return '';
-  if(micOn)return `<div class="small center" style="margin:.3rem 0;color:var(--red2)">🎙 مايكك شغال • متصل صوتيًا مع ${voiceCalls.size} لاعب</div>`;
-  return `<div class="small center muted" style="margin:.3rem 0">🎙 المايك مقفول — دوس زرار المايك فوق عشان اللي معاك يسمعوك</div>`;
+  if(micOn)return `<button type="button" class="btn ghost" data-a="voiceCheck" style="min-height:40px;margin:.3rem 0;color:var(--red2)">🎙 مايكك شغال • متصل صوتيًا مع ${voiceCalls.size} لاعب — افحص الصوت</button>`;
+  return `<button type="button" class="btn ghost" data-a="voiceCheck" style="min-height:40px;margin:.3rem 0">🎙 المايك مقفول — دوس هنا لفحص الصوت</button>`;
+}
+function openVoiceCheck(){
+  const iceAr={connected:'متصل ✓',completed:'متصل ✓',checking:'جاري الاتصال…',new:'جديد',disconnected:'انقطع',failed:'فشل الاتصال',closed:'مقفول'};
+  let myTracks=0;try{myTracks=voiceStream?voiceStream.getAudioTracks().length:0;}catch(e){}
+  const rows=S.players.map(p=>{
+    if(p.id===meId)return `<div class="pRow me">${av(p,true)}<span class="nm">${esc(p.name)} (أنت)</span><span class="meta" style="margin-inline-start:auto">${micOn?('شغال • '+myTracks+' مسار صوت'):'مقفول'}</span></div>`;
+    if(p.bot)return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">كمبيوتر — من غير صوت</span></div>`;
+    const vid=voiceRoster[p.id];const call=vid?voiceCalls.get(vid):null;
+    let ice='—';try{ice=call&&call.peerConnection?call.peerConnection.iceConnectionState:'—';}catch(e){}
+    const signed=p.id===meId||micOn;
+    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}</span></div>`;
+  }).join('');
+  showModal(`<h2>🎙 فحص الصوت</h2>
+   <div class="small muted" style="margin-bottom:.6rem">الاتصال الصوتي بيحصل مباشرة بين أجهزتكم. «فشل» معناه الشبكة منعت الطريق المباشر، و«متصل» معناه الصوت ناقل فعلًا.</div>
+   ${rows}
+   <div class="stack" style="margin-top:.8rem">
+    <button class="btn goldBtn" data-a="voiceReconnect">🔄 إعادة الاتصال الصوتي</button>
+    <button class="btn" data-a="voiceBeep">🔊 جرّب السماعة (نغمة)</button>
+    <button class="btn ghost" data-a="closeModal">إغلاق</button>
+   </div>`);
+}
+function beepOnce(){
+  try{
+    if(!audio())return;
+    const o=AC.createOscillator(),g=AC.createGain(),st=AC.currentTime;
+    o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(.25,st);g.gain.exponentialRampToValueAtTime(.001,st+.4);
+    o.connect(g);g.connect(master);o.start(st);o.stop(st+.45);
+  }catch(e){}
 }
 function playersList(){return S.players.map(p=>playerRow(p)).join('')+voiceStatusLine();}
 function timerHTML(deadline,label,totalMs){
@@ -2166,6 +2194,9 @@ document.addEventListener('click',ev=>{
    case 'closeModal':closeModal();break;
    case 'soundToggle':prefs.sound=!prefs.sound;savePrefs();topBar();if(prefs.sound)sfx('pop');break;
    case 'micToggle':if(micOn){stopMic();toast('المايك اتقفل');}else enableMic();break;
+   case 'voiceCheck':openVoiceCheck();break;
+   case 'voiceReconnect':if(!micOn){toast('فعّل المايك الأول من الزرار فوق');break;}connectVoices(true);toast('بنعيد الاتصال الصوتي بالكل…');setTimeout(openVoiceCheck,2200);break;
+   case 'voiceBeep':beepOnce();toast('لو سمعت النغمة يبقى تشغيل الصوت على جهازك شغال');break;
    case 'cardToggle':cardHeld=!cardHeld;sfx('flip');render();break;
    case 'createMode':ui.createMode=el.dataset.v;openCreate();break;
    case 'soloMode':ui.soloMode=el.dataset.v;openSolo();break;
