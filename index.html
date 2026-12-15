@@ -1162,7 +1162,7 @@ const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun
 /* الصوت الحي */
 const voiceId='sgv-'+uid().slice(1,10);
 const voiceIds=new Map(); let voiceRoster={},voicePeer=null,voiceStream=null,micOn=false;
-const voiceCalls=new Map(); const voiceNodes=new Map(); let voiceCtx=null; let prevChatLen=0;
+const voiceCalls=new Map(); const voiceNodes=new Map(); let voiceCtx=null; let ownAnalyser=null,ownSrcNode=null,voiceCheckTimer=null; let prevChatLen=0;
 let ui={target:null,accuseTarget:null,guess:null,createMode:'spy',soloMode:'spy',soloTarget:5,chatTab:'all'};
 let cardHeld=false;
 let drafts={};
@@ -1297,9 +1297,10 @@ function attachVoiceStream(vid,stream){
       if(voiceCtx.state==='suspended')voiceCtx.resume().catch(()=>{});
       const old=voiceNodes.get(vid);if(old){try{old.src.disconnect();old.g.disconnect();}catch(e){}}
       const src=voiceCtx.createMediaStreamSource(stream);
+      const an=voiceCtx.createAnalyser();an.fftSize=512;
       const g=voiceCtx.createGain();g.gain.value=1;
-      src.connect(g);g.connect(voiceCtx.destination);
-      voiceNodes.set(vid,{src,g});
+      src.connect(an);an.connect(g);g.connect(voiceCtx.destination);
+      voiceNodes.set(vid,{src,g,an});
       return;
     }
   }catch(e){}
@@ -1314,9 +1315,22 @@ function registerVoiceCall(vid,call,force){
   call.on('close',()=>{if(voiceCalls.get(vid)===call){voiceCalls.delete(vid);document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());}});
   call.on('error',()=>{if(voiceCalls.get(vid)===call)voiceCalls.delete(vid);});
 }
+function levelOf(an){
+  if(!an)return 0;
+  try{const a=new Uint8Array(an.fftSize);an.getByteTimeDomainData(a);let s=0;for(let i=0;i<a.length;i++){const v=(a[i]-128)/128;s+=v*v;}return Math.round(Math.sqrt(s/a.length)*300);}catch(e){return 0;}
+}
+function setupOwnAnalyser(){
+  try{
+    const ctx=ensureVoiceCtx();if(!ctx||!voiceStream)return;
+    if(ownSrcNode){try{ownSrcNode.disconnect();}catch(e){}}
+    ownSrcNode=ctx.createMediaStreamSource(voiceStream);
+    ownAnalyser=ctx.createAnalyser();ownAnalyser.fftSize=512;
+    ownSrcNode.connect(ownAnalyser);
+  }catch(e){}
+}
 function closeVoiceCall(vid){
   const c=voiceCalls.get(vid);if(c){try{c.close();}catch(e){}voiceCalls.delete(vid);}
-  const n=voiceNodes.get(vid);if(n){try{n.src.disconnect();n.g.disconnect();}catch(e){}voiceNodes.delete(vid);}
+  const n=voiceNodes.get(vid);if(n){try{n.src.disconnect();n.g.disconnect();if(n.an)n.an.disconnect();}catch(e){}voiceNodes.delete(vid);}
   document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());
 }
 function connectVoices(force){
@@ -1357,20 +1371,39 @@ function micFailModal(reason){
    <button class="btn goldBtn" data-a="closeModal" style="margin-top:.8rem">فهمت، هجرّب تاني</button>`);
   vibrate([80,50,80]);
 }
+async function acquireMic(constraints){
+  return navigator.mediaDevices.getUserMedia({audio:constraints,video:false});
+}
 async function enableMic(fromPref){
   if(micOn)return;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){micFailModal('المتصفح ده مش شايف المايك من الصفحة دي — غالبًا لأن الرابط مش HTTPS أو الصفحة مفتوحة جوه تطبيق تاني. افتح اللعبة في Chrome أو Safari من الرابط المنشور.');prefs.mic=false;savePrefs();topBar();return;}
   toast('🎙 دوس «سماح» لما المتصفح يطلب إذن المايك...');
   try{
-    voiceStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});
+    voiceStream=await acquireMic({echoCancellation:true,noiseSuppression:true,autoGainControl:true});
   }catch(e){micFailModal('المتصفح رفض إذن المايك أو مفيش مايك متاح على الجهاز ('+(e&&e.name?e.name:'')+').');prefs.mic=false;savePrefs();topBar();return;}
-  micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();connectVoices(true);
+  micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();setupOwnAnalyser();connectVoices(true);
   setTimeout(()=>{if(voiceStream)connectVoices(true);},2500);
   topBar();
   toast('المايك شغّال 🎙 أصحابك في الغرفة سامعينك');
 }
+async function enableMicAlt(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){micFailModal('المتصفح ده مش شايف المايك من الصفحة دي.');return;}
+  try{
+    const ns=await acquireMic({echoCancellation:false,noiseSuppression:false,autoGainControl:false});
+    if(voiceStream)voiceStream.getTracks().forEach(t=>t.stop());
+    voiceStream=ns;
+  }catch(e){micFailModal('وضع المايك البديل ما اشتغلش ('+(e&&e.name?e.name:'')+').');return;}
+  micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();setupOwnAnalyser();
+  [...voiceCalls.keys()].forEach(closeVoiceCall);
+  connectVoices(true);
+  setTimeout(()=>{if(voiceStream)connectVoices(true);},2000);
+  topBar();
+  toast('شغال بوضع المايك البديل 🎙 اتكلموا تاني');
+  setTimeout(openVoiceCheck,1600);
+}
 function stopMic(destroyPeer){
   micOn=false;prefs.mic=false;savePrefs();
+  if(ownSrcNode){try{ownSrcNode.disconnect();}catch(e){}ownSrcNode=null;ownAnalyser=null;}
   if(voiceStream){voiceStream.getTracks().forEach(tr=>tr.stop());voiceStream=null;}
   [...voiceCalls.keys()].forEach(closeVoiceCall);
   if(destroyPeer&&voicePeer){try{voicePeer.destroy();}catch(e){}voicePeer=null;}
@@ -1418,21 +1451,35 @@ function openVoiceCheck(){
   const iceAr={connected:'متصل ✓',completed:'متصل ✓',checking:'جاري الاتصال…',new:'جديد',disconnected:'انقطع',failed:'فشل الاتصال',closed:'مقفول'};
   let myTracks=0;try{myTracks=voiceStream?voiceStream.getAudioTracks().length:0;}catch(e){}
   const rows=S.players.map(p=>{
-    if(p.id===meId)return `<div class="pRow me">${av(p,true)}<span class="nm">${esc(p.name)} (أنت)</span><span class="meta" style="margin-inline-start:auto">${micOn?('شغال • '+myTracks+' مسار صوت'):'مقفول'}</span></div>`;
+    if(p.id===meId)return `<div class="pRow me">${av(p,true)}<span class="nm">${esc(p.name)} (أنت)</span><span class="meta" style="margin-inline-start:auto">${micOn?('شغال • '+myTracks+' مسار • صوتك <b data-lvl="self">0%</b>'):'مقفول'}</span></div>`;
     if(p.bot)return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">كمبيوتر — من غير صوت</span></div>`;
     const vid=voiceRoster[p.id];const call=vid?voiceCalls.get(vid):null;
     let ice='—';try{ice=call&&call.peerConnection?call.peerConnection.iceConnectionState:'—';}catch(e){}
     const heard=vid&&voiceNodes.has(vid);
-    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}${heard?' • صوته واصل لسماعتك':''}</span></div>`;
+    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}${heard?' • صوته واصل لسماعتك':''} • <b data-lvl="${p.id}">0%</b></span></div>`;
   }).join('');
   showModal(`<h2>🎙 فحص الصوت</h2>
-   <div class="small muted" style="margin-bottom:.6rem">الاتصال الصوتي بيحصل مباشرة بين أجهزتكم. «فشل» معناه الشبكة منعت الطريق المباشر، و«متصل» معناه الصوت ناقل فعلًا.</div>
+   <div class="small muted" style="margin-bottom:.6rem">الاتصال الصوتي بيحصل مباشرة بين أجهزتكم. «فشل» معناه الشبكة منعت الطريق المباشر، و«متصل» معناه الصوت ناقل فعلًا. اتكلموا بصوت عالي وراقبوا نسب الصوت بتتحرك.</div>
+   <div class="small" style="margin-bottom:.4rem">محرك صوت السماعة عندك: <b data-ctxstate>—</b></div>
    ${rows}
    <div class="stack" style="margin-top:.8rem">
+    <button class="btn" data-a="micAltMode">🎙️ وضع مايك بديل (من غير كتم تلقائي AEC)</button>
     <button class="btn goldBtn" data-a="voiceReconnect">🔄 إعادة الاتصال الصوتي</button>
     <button class="btn" data-a="voiceBeep">🔊 جرّب السماعة (نغمة)</button>
     <button class="btn ghost" data-a="closeModal">إغلاق</button>
    </div>`);
+  if(voiceCheckTimer)clearInterval(voiceCheckTimer);
+  voiceCheckTimer=setInterval(()=>{
+    try{
+      const cs=document.querySelector('[data-ctxstate]');if(cs)cs.textContent=voiceCtx?voiceCtx.state:'—';
+      const selfEl=document.querySelector('[data-lvl="self"]');if(selfEl)selfEl.textContent=levelOf(ownAnalyser)+'%';
+      document.querySelectorAll('[data-lvl]').forEach(el=>{
+        const pid=el.getAttribute('data-lvl');if(pid==='self')return;
+        const vid=voiceRoster[pid];const n=vid?voiceNodes.get(vid):null;
+        el.textContent=levelOf(n?n.an:null)+'%';
+      });
+    }catch(e){}
+  },250);
 }
 function beepOnce(){
   try{
@@ -1461,7 +1508,7 @@ function targetChipsHTML(action,selectedId,filterFn){
   return `<div class="stack">${list.map(p=>`<button type="button" class="btn targetChip ${selectedId===p.id?'sel':''}" data-a="${action}" data-id="${p.id}">${av(p,true)}<span>${esc(p.name)}${p.id===meId?' (أنت)':''}</span></button>`).join('')}</div>`;
 }
 function showModal(html){layer.innerHTML=`<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;layer.hidden=false;}
-function closeModal(){layer.hidden=true;layer.innerHTML='';}
+function closeModal(){if(voiceCheckTimer){clearInterval(voiceCheckTimer);voiceCheckTimer=null;}layer.hidden=true;layer.innerHTML='';}
 function topBar(){
   const inRoom=!!S;
   bar.innerHTML=`<div class="logoMini">مين الجاسوس<small>WHO IS THE SPY</small></div><div class="barSpace"></div>
@@ -2204,6 +2251,7 @@ document.addEventListener('click',ev=>{
    case 'voiceCheck':openVoiceCheck();break;
    case 'voiceReconnect':if(!micOn){toast('فعّل المايك الأول من الزرار فوق');break;}connectVoices(true);toast('بنعيد الاتصال الصوتي بالكل…');setTimeout(openVoiceCheck,2200);break;
    case 'voiceBeep':beepOnce();toast('لو سمعت النغمة يبقى تشغيل الصوت على جهازك شغال');break;
+   case 'micAltMode':enableMicAlt();break;
    case 'cardToggle':cardHeld=!cardHeld;sfx('flip');render();break;
    case 'createMode':ui.createMode=el.dataset.v;openCreate();break;
    case 'soloMode':ui.soloMode=el.dataset.v;openSolo();break;
