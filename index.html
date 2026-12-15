@@ -1158,7 +1158,7 @@ function needData(el){
 let prefs=Object.assign({sound:true,vol:.7,vibrate:true,font:'m',contrast:false,theme:'dark',lang:'ar',mic:false},JSON.parse(store.get('prefs')||'{}'));
 let S=null,fullS=null,meId=null,isHost=false,code='',peer=null,hostConn=null,netMode='idle',intentionalLeave=false;
 const conns=new Map(); let backupBlob=null,clockOffset=0,hostLoop=null,prevPhase='',prevNotice='',migGen=0;
-const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'turn:0.peerjs.com:3478',username:'peerjs',credential:'peerjsp'}]};
+const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'turn:0.peerjs.com:3478',username:'peerjs',credential:'peerjsp'},{urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},{urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},{urls:'turns:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'}]};
 /* الصوت الحي */
 const voiceId='sgv-'+uid().slice(1,10);
 const voiceIds=new Map(); let voiceRoster={},voicePeer=null,voiceStream=null,micOn=false;
@@ -1313,6 +1313,10 @@ function attachVoiceStream(vid,stream){
 function registerVoiceCall(vid,call,force){
   if(!force&&voiceCalls.has(vid))return;
   voiceCalls.set(vid,call);
+  try{
+    const pc=call.peerConnection;
+    if(pc&&pc.getSenders){pc.getSenders().forEach(s=>{if(s.track&&s.track.kind==='audio'&&s.setParameters){try{s.setParameters({encodings:[{maxBitrate:64000,maxPacketLossRatio:0.05}]});}catch(e){}}});}
+  }catch(e){}
   call.on('stream',st=>attachVoiceStream(vid,st));
   call.on('close',()=>{if(voiceCalls.get(vid)===call){voiceCalls.delete(vid);document.querySelectorAll(`audio[data-vid="${vid}"]`).forEach(a=>a.remove());}});
   call.on('error',()=>{if(voiceCalls.get(vid)===call)voiceCalls.delete(vid);});
@@ -1384,7 +1388,7 @@ async function enableMic(fromPref){
     voiceStream=await acquireMic({echoCancellation:true,noiseSuppression:true,autoGainControl:true});
   }catch(e){micFailModal('المتصفح رفض إذن المايك أو مفيش مايك متاح على الجهاز ('+(e&&e.name?e.name:'')+').');prefs.mic=false;savePrefs();topBar();return;}
   micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();setupOwnAnalyser();connectVoices(true);
-  setTimeout(()=>{if(voiceStream)connectVoices(true);},2500);
+  setTimeout(()=>{if(voiceStream&&voiceCalls.size<Math.max(0,Object.keys(voiceRoster).length-1))connectVoices(true);},2500);
   topBar();
   toast('المايك شغّال 🎙 أصحابك في الغرفة سامعينك');
 }
@@ -1398,7 +1402,7 @@ async function enableMicAlt(){
   micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();setupOwnAnalyser();
   [...voiceCalls.keys()].forEach(closeVoiceCall);
   connectVoices(true);
-  setTimeout(()=>{if(voiceStream)connectVoices(true);},2000);
+  setTimeout(()=>{if(voiceStream&&voiceCalls.size<Math.max(0,Object.keys(voiceRoster).length-1))connectVoices(true);},2000);
   topBar();
   toast('شغال بوضع المايك البديل 🎙 اتكلموا تاني');
   setTimeout(openVoiceCheck,1600);
@@ -1449,16 +1453,31 @@ function voiceStatusLine(){
   if(micOn)return `<button type="button" class="btn ghost" data-a="voiceCheck" style="min-height:40px;margin:.3rem 0;color:var(--red2)">🎙 مايكك شغال • متصل صوتيًا مع ${voiceCalls.size} لاعب — افحص الصوت</button>`;
   return `<button type="button" class="btn ghost" data-a="voiceCheck" style="min-height:40px;margin:.3rem 0">🎙 المايك مقفول — دوس هنا لفحص الصوت</button>`;
 }
-function openVoiceCheck(){
+async function openVoiceCheck(){
   const iceAr={connected:'متصل ✓',completed:'متصل ✓',checking:'جاري الاتصال…',new:'جديد',disconnected:'انقطع',failed:'فشل الاتصال',closed:'مقفول'};
   let myTracks=0;try{myTracks=voiceStream?voiceStream.getAudioTracks().length:0;}catch(e){}
+  const routes={};
+  try{
+    await Promise.all(S.players.map(async p=>{
+      if(p.bot||p.id===meId)return;
+      const vid=voiceRoster[p.id];const call=vid?voiceCalls.get(vid):null;
+      if(!call||!call.peerConnection||!call.peerConnection.getStats)return;
+      try{
+        const stats=await call.peerConnection.getStats();
+        let pair=null;const cands={};
+        stats.forEach(r=>{if(r.type==='candidate-pair'&&r.state==='succeeded'&&(r.nominated||r.selected))pair=r;if(r.type==='local-candidate'||r.type==='remote-candidate')cands[r.id]=r;});
+        const lc=pair?cands[pair.localCandidateId]:null;
+        if(lc)routes[p.id]=lc.candidateType==='relay'?'عبر وسيط TURN':(lc.candidateType==='srflx'?'مباشر (خارجي)':'مباشر');
+      }catch(e){}
+    }));
+  }catch(e){}
   const rows=S.players.map(p=>{
     if(p.id===meId)return `<div class="pRow me">${av(p,true)}<span class="nm">${esc(p.name)} (أنت)</span><span class="meta" style="margin-inline-start:auto">${micOn?('شغال • '+myTracks+' مسار • صوتك <b data-lvl="self">0%</b>'):'مقفول'}</span></div>`;
     if(p.bot)return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">كمبيوتر — من غير صوت</span></div>`;
     const vid=voiceRoster[p.id];const call=vid?voiceCalls.get(vid):null;
     let ice='—';try{ice=call&&call.peerConnection?call.peerConnection.iceConnectionState:'—';}catch(e){}
     const heard=vid&&voiceNodes.has(vid);
-    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}${heard?' • صوته واصل لسماعتك':''} • <b data-lvl="${p.id}">0%</b></span></div>`;
+    return `<div class="pRow">${av(p,true)}<span class="nm">${esc(p.name)}</span><span class="meta" style="margin-inline-start:auto">${call?esc(iceAr[ice]||ice):(vid?'في انتظار الاتصال…':'مش مسجل صوتيًا')}${routes[p.id]?' • '+esc(routes[p.id]):''}${heard?' • صوته واصل لسماعتك':''} • <b data-lvl="${p.id}">0%</b></span></div>`;
   }).join('');
   showModal(`<h2>🎙 فحص الصوت</h2>
    <div class="small muted" style="margin-bottom:.6rem">الاتصال الصوتي بيحصل مباشرة بين أجهزتكم. «فشل» معناه الشبكة منعت الطريق المباشر، و«متصل» معناه الصوت ناقل فعلًا. اتكلموا بصوت عالي وراقبوا نسب الصوت بتتحرك.</div>
