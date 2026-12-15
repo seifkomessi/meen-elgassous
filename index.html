@@ -1385,7 +1385,7 @@ async function enableMic(fromPref){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){micFailModal('المتصفح ده مش شايف المايك من الصفحة دي — غالبًا لأن الرابط مش HTTPS أو الصفحة مفتوحة جوه تطبيق تاني. افتح اللعبة في Chrome أو Safari من الرابط المنشور.');prefs.mic=false;savePrefs();topBar();return;}
   toast('🎙 دوس «سماح» لما المتصفح يطلب إذن المايك...');
   try{
-    voiceStream=await acquireMic({echoCancellation:true,noiseSuppression:true,autoGainControl:true});
+    voiceStream=await acquireMic({echoCancellation:false,noiseSuppression:true,autoGainControl:true});
   }catch(e){micFailModal('المتصفح رفض إذن المايك أو مفيش مايك متاح على الجهاز ('+(e&&e.name?e.name:'')+').');prefs.mic=false;savePrefs();topBar();return;}
   micOn=true;prefs.mic=true;savePrefs();ensureVoicePeer();ensureVoiceCtx();setupOwnAnalyser();connectVoices(true);
   setTimeout(()=>{if(voiceStream&&voiceCalls.size<Math.max(0,Object.keys(voiceRoster).length-1))connectVoices(true);},2500);
@@ -1555,7 +1555,8 @@ function renderHome(){
     </div>
    </div>
    <div class="panel center"><div class="small muted">وضعان للعب: <b class="goldTxt">الجاسوس</b> — اكشفوا المتسلل قبل ما يخمّن المكان<br><b class="goldTxt">المافيا</b> — ليلًا ونهارًا وتصويتات حتى آخر مواطن</div></div>
-   ${profile.name?`<div class="center small muted">لاعب باسم: <b>${esc(profile.name)}</b></div>`:''}`;
+   ${profile.name?`<div class="center small muted">لاعب باسم: <b>${esc(profile.name)}</b></div>`:''}
+   <footer class="center small muted" style="margin-top:2.2rem;padding-bottom:1rem">© 2026 <b>SEIFKOMESSI</b> — الموقع معمول بواسطة SEIFKOMESSI</footer>`;
 }
 function segHTML(key,options,current){
   return `<div class="seg">${options.map(o=>`<button type="button" data-a="set" data-k="${key}" data-v="${esc(String(o.v))}" class="${String(current)===String(o.v)?'on':''}">${esc(o.t)}</button>`).join('')}</div>`;
